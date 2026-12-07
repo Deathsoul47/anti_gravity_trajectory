@@ -18,6 +18,7 @@ from anti_gravity.visualize import (  # noqa: E402
     plot_phase_and_parity,
     plot_predicted_vs_actual,
     plot_training_curves,
+    plot_zone_confusion_matrix,
 )
 
 
@@ -110,6 +111,14 @@ def main() -> None:
         split,
         device=device,
         output_path=outputs_dir / "phase_portrait_and_errors.png",
+        show=show_plots,
+    )
+    plot_zone_confusion_matrix(
+        model,
+        split,
+        physics_cfg,
+        device=device,
+        output_path=outputs_dir / "zone_confusion_matrix.png",
         show=show_plots,
     )
     print(f"\nSaved model checkpoint to: {checkpoint_path}")

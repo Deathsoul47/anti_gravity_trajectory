@@ -14,6 +14,7 @@ if str(SRC_DIR) not in sys.path:
 from anti_gravity.dataset import prepare_splits  # noqa: E402
 from anti_gravity.model import TrajectoryNet  # noqa: E402
 from anti_gravity.physics import AntiGravityConfig, acceleration, generate_dataset  # noqa: E402
+from anti_gravity.visualize import compute_zone_confusion_matrix  # noqa: E402
 
 
 class TestAntiGravityPipeline(unittest.TestCase):
@@ -42,6 +43,15 @@ class TestAntiGravityPipeline(unittest.TestCase):
         loss = torch.nn.MSELoss()(out, yb)
         loss.backward()
         self.assertTrue(torch.isfinite(loss))
+
+    def test_zone_confusion_matrix(self) -> None:
+        cfg = AntiGravityConfig()
+        y_true = np.array([0.2, 2.5, 10.0, 17.0, 10.0])
+        y_pred = np.array([0.3, 2.0, 4.9, 16.5, 11.0])
+        cm = compute_zone_confusion_matrix(y_true, y_pred, cfg)
+        self.assertEqual(cm.shape, (4, 4))
+        self.assertEqual(int(cm.sum()), 5)
+        self.assertEqual(int(cm[2, 1]), 1)  # 10.0 (Lift) predicted as 4.9 (Normal Gravity)
 
 
 if __name__ == "__main__":

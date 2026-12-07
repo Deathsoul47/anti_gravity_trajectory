@@ -1,0 +1,1332 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ANTI-GRAVITY // TRAJECTORY PREDICTOR v1.0</title>
+  <script src="/vendor/tailwind.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            void: '#0A0D14',
+            neonCyan: '#00F0FF',
+            electricPurple: '#8A2BE2',
+            neonGreen: '#00FF9D',
+            neonRed: '#FF2E63',
+            neonAmber: '#FFB800',
+          },
+          fontFamily: {
+            sans: ['Inter', 'Segoe UI', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'Cascadia Code', 'Consolas', 'monospace'],
+          },
+          boxShadow: {
+            cyanGlow: '0 0 20px rgba(0, 240, 255, 0.18)',
+            purpleGlow: '0 0 20px rgba(138, 43, 226, 0.22)',
+          },
+        },
+      },
+    };
+  </script>
+  <script src="/vendor/react.min.js"></script>
+  <script src="/vendor/react-dom.min.js"></script>
+  <script src="/vendor/babel.min.js"></script>
+  <script src="/vendor/chart.umd.min.js"></script>
+  <script src="/vendor/lucide.min.js"></script>
+  <style>
+    body {
+      background-color: #0A0D14;
+      color: #E2E8F0;
+      overflow-x: hidden;
+    }
+    .cyber-grid {
+      background-image:
+        linear-gradient(to right, rgba(0, 240, 255, 0.045) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(0, 240, 255, 0.045) 1px, transparent 1px);
+      background-size: 36px 36px;
+    }
+    .scanline-overlay {
+      background: radial-gradient(circle at 20% 10%, rgba(0, 240, 255, 0.08), transparent 40%),
+                  radial-gradient(circle at 85% 25%, rgba(138, 43, 226, 0.10), transparent 45%),
+                  radial-gradient(circle at 50% 90%, rgba(0, 255, 157, 0.05), transparent 40%);
+    }
+    input[type="range"].cyber-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(0, 240, 255, 0.35), rgba(138, 43, 226, 0.45));
+      outline: none;
+    }
+    input[type="range"].cyber-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #00F0FF;
+      border: 2px solid #0A0D14;
+      box-shadow: 0 0 12px rgba(0, 240, 255, 0.85);
+      cursor: pointer;
+    }
+    input[type="range"].cyber-slider::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #00F0FF;
+      border: 2px solid #0A0D14;
+      box-shadow: 0 0 12px rgba(0, 240, 255, 0.85);
+      cursor: pointer;
+    }
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0A0D14;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1E293B;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #334155;
+    }
+  </style>
+</head>
+<body class="bg-[#0A0D14] text-slate-200 antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+    // -------------------------------------------------------------------------
+    // Lucide Icon Wrapper (renders real Lucide UMD SVGs cleanly inside React)
+    // -------------------------------------------------------------------------
+    function Icon({ name, className = 'w-4 h-4', strokeWidth = 2 }) {
+      const spanRef = useRef(null);
+      useEffect(() => {
+        const el = spanRef.current;
+        if (!el || !window.lucide) return;
+        const def = window.lucide[name] || window.lucide.Activity;
+        if (!def || !window.lucide.createElement) return;
+        const svg = window.lucide.createElement(def, {
+          class: className,
+          'stroke-width': String(strokeWidth),
+        });
+        el.replaceChildren(svg);
+      }, [name, className, strokeWidth]);
+      return <span ref={spanRef} className="inline-flex items-center justify-center shrink-0" aria-hidden="true" />;
+    }
+
+    // -------------------------------------------------------------------------
+    // Zone definitions & colors
+    // -------------------------------------------------------------------------
+    const ZONES = [
+      {
+        id: 'ceiling',
+        name: 'Ceiling Pull',
+        range: 'y >= 15.0 m',
+        accel: '-22.0 m/s^2 pull',
+        color: '#8A2BE2',
+        badgeClass: 'bg-purple-500/15 text-purple-300 border-purple-500/40',
+        dotClass: 'bg-purple-400',
+        barClass: 'from-purple-500/35 to-purple-900/20 border-purple-500/40',
+      },
+      {
+        id: 'lift',
+        name: 'Anti-Gravity Lift',
+        range: '5.0 m <= y < 15.0 m',
+        accel: '+16.0 m/s^2 lift',
+        color: '#00FF9D',
+        badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
+        dotClass: 'bg-emerald-400',
+        barClass: 'from-emerald-500/30 to-emerald-900/20 border-emerald-500/40',
+      },
+      {
+        id: 'normal',
+        name: 'Normal Gravity',
+        range: '0.5 m <= y < 5.0 m',
+        accel: '-9.81 m/s^2 gravity',
+        color: '#FF2E63',
+        badgeClass: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
+        dotClass: 'bg-rose-400',
+        barClass: 'from-rose-500/30 to-rose-900/20 border-rose-500/40',
+      },
+      {
+        id: 'floor',
+        name: 'Floor Cushion',
+        range: 'y < 0.5 m',
+        accel: '+32.0 m/s^2 cushion',
+        color: '#FFB800',
+        badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+        dotClass: 'bg-amber-400',
+        barClass: 'from-amber-500/30 to-amber-900/20 border-amber-500/40',
+      },
+    ];
+
+    function getZoneInfo(y) {
+      if (y < 0.5) return ZONES[3];
+      if (y < 5.0) return ZONES[2];
+      if (y < 15.0) return ZONES[1];
+      return ZONES[0];
+    }
+
+    const PRESETS = [
+      { label: 'Lift Surge', y0: 6.5, v0: 4.0, mu: 0.12 },
+      { label: 'Low Launch', y0: 2.0, v0: 9.5, mu: 0.12 },
+      { label: 'Ceiling Drop', y0: 17.5, v0: -1.5, mu: 0.12 },
+      { label: 'Floor Bounce', y0: 1.8, v0: -3.5, mu: 0.08 },
+    ];
+
+    // -------------------------------------------------------------------------
+    // Real-Time Trajectory Chart Component (Chart.js)
+    // -------------------------------------------------------------------------
+    function TrajectoryChart({ data, chartMode, playIndex, highContrast }) {
+      const canvasRef = useRef(null);
+      const chartRef = useRef(null);
+
+      useEffect(() => {
+        if (!canvasRef.current || !window.Chart) return;
+        const ctx = canvasRef.current.getContext('2d');
+
+        const playheadPlugin = {
+          id: 'playheadLine',
+          afterDatasetsDraw(chart) {
+            const idx = chart.$playIndex;
+            if (idx === undefined || idx === null) return;
+            const meta = chart.getDatasetMeta(0);
+            if (!meta || !meta.data || !meta.data[idx]) return;
+            const x = meta.data[idx].x;
+            const { top, bottom } = chart.chartArea;
+            const c = chart.ctx;
+            c.save();
+            c.beginPath();
+            c.moveTo(x, top);
+            c.lineTo(x, bottom);
+            c.lineWidth = 1.5;
+            c.setLineDash([4, 4]);
+            c.strokeStyle = 'rgba(0, 240, 255, 0.85)';
+            c.stroke();
+            c.restore();
+          },
+        };
+
+        chartRef.current = new window.Chart(ctx, {
+          type: 'line',
+          data: { labels: [], datasets: [] },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+              legend: {
+                labels: {
+                  color: '#CBD5E1',
+                  font: { family: 'JetBrains Mono, monospace', size: 11 },
+                  boxWidth: 16,
+                },
+              },
+              tooltip: {
+                backgroundColor: 'rgba(10, 13, 20, 0.94)',
+                borderColor: 'rgba(0, 240, 255, 0.45)',
+                borderWidth: 1,
+                titleFont: { family: 'JetBrains Mono, monospace' },
+                bodyFont: { family: 'JetBrains Mono, monospace', size: 11 },
+              },
+            },
+            scales: {
+              x: {
+                title: { display: true, text: 'Time t (s)', color: '#94A3B8', font: { size: 11 } },
+                ticks: { color: '#94A3B8', maxTicksLimit: 11, font: { family: 'JetBrains Mono, monospace', size: 10 } },
+                grid: { color: 'rgba(148, 163, 184, 0.08)' },
+              },
+              y: {
+                position: 'left',
+                title: { display: true, text: 'Position y (m)', color: '#00F0FF', font: { size: 11 } },
+                ticks: { color: '#00F0FF', font: { family: 'JetBrains Mono, monospace', size: 10 } },
+                grid: { color: 'rgba(148, 163, 184, 0.08)' },
+              },
+              y1: {
+                position: 'right',
+                display: true,
+                title: { display: true, text: 'Velocity v (m/s)', color: '#00FF9D', font: { size: 11 } },
+                ticks: { color: '#00FF9D', font: { family: 'JetBrains Mono, monospace', size: 10 } },
+                grid: { drawOnChartArea: false },
+              },
+            },
+          },
+          plugins: [playheadPlugin],
+        });
+
+        return () => {
+          chartRef.current?.destroy();
+          chartRef.current = null;
+        };
+      }, []);
+
+      useEffect(() => {
+        const chart = chartRef.current;
+        if (!chart || !data) return;
+
+        const labels = data.t.map((v) => v.toFixed(2));
+        const datasets = [];
+
+        if (chartMode === 'both' || chartMode === 'position') {
+          datasets.push({
+            label: 'Actual Position y(t) [RK4]',
+            data: data.y_actual,
+            borderColor: highContrast ? '#00F0FF' : '#22D3EE',
+            backgroundColor: 'rgba(0, 240, 255, 0.10)',
+            borderWidth: 2.4,
+            pointRadius: 0,
+            tension: 0.25,
+            yAxisID: 'y',
+          });
+          datasets.push({
+            label: 'Predicted Position y(t) [TrajectoryNet]',
+            data: data.y_pred,
+            borderColor: '#8A2BE2',
+            borderDash: [6, 4],
+            borderWidth: 2.2,
+            pointRadius: 0,
+            tension: 0.25,
+            yAxisID: 'y',
+          });
+        }
+
+        if (chartMode === 'both' || chartMode === 'velocity') {
+          const velAxis = chartMode === 'velocity' ? 'y' : 'y1';
+          datasets.push({
+            label: 'Actual Velocity v(t) [RK4]',
+            data: data.v_actual,
+            borderColor: '#00FF9D',
+            borderWidth: 2.0,
+            pointRadius: 0,
+            tension: 0.25,
+            yAxisID: velAxis,
+          });
+          datasets.push({
+            label: 'Predicted Velocity v(t) [TrajectoryNet]',
+            data: data.v_pred,
+            borderColor: '#FF2E63',
+            borderDash: [5, 4],
+            borderWidth: 1.9,
+            pointRadius: 0,
+            tension: 0.25,
+            yAxisID: velAxis,
+          });
+        }
+
+        chart.options.scales.y.display = true;
+        chart.options.scales.y.title.text = chartMode === 'velocity' ? 'Velocity v (m/s)' : 'Position y (m)';
+        chart.options.scales.y.title.color = chartMode === 'velocity' ? '#00FF9D' : '#00F0FF';
+        chart.options.scales.y.ticks.color = chartMode === 'velocity' ? '#00FF9D' : '#00F0FF';
+        chart.options.scales.y1.display = chartMode === 'both';
+
+        chart.data.labels = labels;
+        chart.data.datasets = datasets;
+        chart.$playIndex = playIndex;
+        chart.update('none');
+      }, [data, chartMode, playIndex, highContrast]);
+
+      return (
+        <div className="relative w-full h-72">
+          <canvas ref={canvasRef} />
+        </div>
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase Space Diagram (y vs v) Component (Chart.js)
+    // -------------------------------------------------------------------------
+    function PhaseSpaceChart({ data, playIndex }) {
+      const canvasRef = useRef(null);
+      const chartRef = useRef(null);
+
+      useEffect(() => {
+        if (!canvasRef.current || !window.Chart) return;
+        const ctx = canvasRef.current.getContext('2d');
+        chartRef.current = new window.Chart(ctx, {
+          type: 'scatter',
+          data: { datasets: [] },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            plugins: {
+              legend: {
+                labels: {
+                  color: '#CBD5E1',
+                  font: { family: 'JetBrains Mono, monospace', size: 10 },
+                  boxWidth: 10,
+                },
+              },
+              tooltip: {
+                backgroundColor: 'rgba(10, 13, 20, 0.94)',
+                borderColor: 'rgba(138, 43, 226, 0.5)',
+                borderWidth: 1,
+                bodyFont: { family: 'JetBrains Mono, monospace', size: 11 },
+              },
+            },
+            scales: {
+              x: {
+                title: { display: true, text: 'Position y (m)', color: '#94A3B8', font: { size: 11 } },
+                min: 0,
+                max: 21,
+                ticks: { color: '#94A3B8', font: { family: 'JetBrains Mono, monospace', size: 10 } },
+                grid: { color: 'rgba(148, 163, 184, 0.08)' },
+              },
+              y: {
+                title: { display: true, text: 'Velocity v (m/s)', color: '#94A3B8', font: { size: 11 } },
+                ticks: { color: '#94A3B8', font: { family: 'JetBrains Mono, monospace', size: 10 } },
+                grid: { color: 'rgba(148, 163, 184, 0.08)' },
+              },
+            },
+          },
+        });
+        return () => {
+          chartRef.current?.destroy();
+          chartRef.current = null;
+        };
+      }, []);
+
+      useEffect(() => {
+        const chart = chartRef.current;
+        if (!chart || !data) return;
+
+        const actualPts = data.y_actual.map((y, i) => ({ x: y, y: data.v_actual[i] }));
+        const predPts = data.y_pred.map((y, i) => ({ x: y, y: data.v_pred[i] }));
+        const stableEq = (data.equilibria || []).filter((e) => e.type.includes('Stable')).map((e) => ({ x: e.y, y: e.v }));
+        const saddleEq = (data.equilibria || []).filter((e) => !e.type.includes('Stable')).map((e) => ({ x: e.y, y: e.v }));
+        const idx = Math.min(playIndex, actualPts.length - 1);
+
+        chart.data.datasets = [
+          {
+            label: 'Actual Phase (RK4)',
+            data: actualPts,
+            showLine: true,
+            borderColor: '#00F0FF',
+            borderWidth: 2.2,
+            pointRadius: 0,
+            tension: 0.2,
+          },
+          {
+            label: 'Predicted Phase (NN)',
+            data: predPts,
+            showLine: true,
+            borderColor: '#8A2BE2',
+            borderDash: [5, 4],
+            borderWidth: 2.0,
+            pointRadius: 0,
+            tension: 0.2,
+          },
+          {
+            label: 'Current State',
+            data: actualPts[idx] ? [actualPts[idx]] : [],
+            pointRadius: 6,
+            pointBackgroundColor: '#00FF9D',
+            pointBorderColor: '#0A0D14',
+            pointBorderWidth: 2,
+          },
+          {
+            label: 'Stable Attractors',
+            data: stableEq,
+            pointStyle: 'rectRot',
+            pointRadius: 7,
+            pointBackgroundColor: '#FFB800',
+            pointBorderColor: '#FFFFFF',
+            pointBorderWidth: 1,
+          },
+          {
+            label: 'Saddle Point',
+            data: saddleEq,
+            pointStyle: 'crossRot',
+            pointRadius: 7,
+            pointBorderColor: '#FF2E63',
+            pointBorderWidth: 2,
+          },
+        ];
+        chart.update('none');
+      }, [data, playIndex]);
+
+      return (
+        <div className="relative w-full h-72">
+          <canvas ref={canvasRef} />
+        </div>
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Live 2D Anti-Gravity Physics Chamber Canvas
+    // -------------------------------------------------------------------------
+    function PhysicsChamberCanvas({ data, playIndex }) {
+      const canvasRef = useRef(null);
+
+      useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas || !data) return;
+        const ctx = canvas.getContext('2d');
+        const dpr = window.devicePixelRatio || 1;
+        const width = canvas.clientWidth;
+        const height = canvas.clientHeight;
+        if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
+          canvas.width = Math.floor(width * dpr);
+          canvas.height = Math.floor(height * dpr);
+        }
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, width, height);
+
+        const padTop = 22;
+        const padBottom = 22;
+        const padLeft = 48;
+        const padRight = 24;
+        const chamberW = width - padLeft - padRight;
+        const chamberH = height - padTop - padBottom;
+        const yMax = 20.5;
+        const yMin = -0.5;
+
+        const yToPx = (yVal) => {
+          const clamped = Math.max(yMin, Math.min(yMax, yVal));
+          const frac = (clamped - yMin) / (yMax - yMin);
+          return padTop + chamberH * (1 - frac);
+        };
+
+        // 1. Shaded force-zone bands
+        const bands = [
+          { y0: 15.0, y1: yMax, fill: 'rgba(138, 43, 226, 0.14)', label: 'CEILING PULL', color: '#C084FC' },
+          { y0: 5.0, y1: 15.0, fill: 'rgba(0, 255, 157, 0.09)', label: 'ANTI-GRAV LIFT', color: '#34D399' },
+          { y0: 0.5, y1: 5.0, fill: 'rgba(255, 46, 99, 0.10)', label: 'NORMAL GRAVITY', color: '#FB7185' },
+          { y0: yMin, y1: 0.5, fill: 'rgba(255, 184, 0, 0.16)', label: 'FLOOR CUSHION', color: '#FBBF24' },
+        ];
+
+        bands.forEach((b) => {
+          const topPx = yToPx(b.y1);
+          const botPx = yToPx(b.y0);
+          ctx.fillStyle = b.fill;
+          ctx.fillRect(padLeft, topPx, chamberW, botPx - topPx);
+          ctx.fillStyle = b.color;
+          ctx.globalAlpha = 0.72;
+          ctx.font = '600 9px "JetBrains Mono", monospace';
+          ctx.textAlign = 'right';
+          ctx.fillText(b.label, padLeft + chamberW - 8, (topPx + botPx) * 0.5 + 3);
+          ctx.globalAlpha = 1.0;
+        });
+
+        // 2. Chamber outer frame & altitude ticks
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(padLeft, padTop, chamberW, chamberH);
+
+        [0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20].forEach((tick) => {
+          const py = yToPx(tick);
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.20)';
+          ctx.beginPath();
+          ctx.moveTo(padLeft - 5, py);
+          ctx.lineTo(padLeft + chamberW, py);
+          ctx.stroke();
+
+          ctx.fillStyle = '#94A3B8';
+          ctx.font = '10px "JetBrains Mono", monospace';
+          ctx.textAlign = 'right';
+          ctx.fillText(`${tick.toFixed(1)}m`, padLeft - 8, py + 3);
+        });
+
+        // 3. Threshold laser lines (0.5m, 5.0m, 15.0m)
+        const lasers = [
+          { y: 15.0, color: '#8A2BE2' },
+          { y: 5.0, color: '#00FF9D' },
+          { y: 0.5, color: '#FFB800' },
+        ];
+        lasers.forEach((l) => {
+          const py = yToPx(l.y);
+          ctx.save();
+          ctx.strokeStyle = l.color;
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(padLeft, py);
+          ctx.lineTo(padLeft + chamberW, py);
+          ctx.stroke();
+          ctx.restore();
+        });
+
+        const idx = Math.min(playIndex, data.y_actual.length - 1);
+        const yAct = data.y_actual[idx];
+        const vAct = data.v_actual[idx];
+        const yPred = data.y_pred[idx];
+        const zone = getZoneInfo(yAct);
+        const cx = padLeft + chamberW * 0.42;
+
+        // 4. Vertical guide rail
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, padTop);
+        ctx.lineTo(cx, padTop + chamberH);
+        ctx.stroke();
+
+        // 5. Fading neon motion trail
+        const trailLen = 14;
+        for (let k = Math.max(0, idx - trailLen); k < idx; k++) {
+          const alpha = ((k - (idx - trailLen)) / trailLen) * 0.45;
+          const pyTrail = yToPx(data.y_actual[k]);
+          ctx.fillStyle = zone.color;
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.arc(cx, pyTrail, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1.0;
+
+        // 6. TrajectoryNet Ghost Ring (Predicted position)
+        const pyPred = yToPx(yPred);
+        ctx.save();
+        ctx.strokeStyle = '#8A2BE2';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.arc(cx, pyPred, 15, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // 7. Velocity vector arrow from actual probe
+        const pyAct = yToPx(yAct);
+        const vecLen = Math.max(-54, Math.min(54, -vAct * 3.8));
+        if (Math.abs(vecLen) > 4) {
+          ctx.save();
+          ctx.strokeStyle = '#00F0FF';
+          ctx.fillStyle = '#00F0FF';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(cx, pyAct);
+          ctx.lineTo(cx, pyAct + vecLen);
+          ctx.stroke();
+
+          const dir = vecLen < 0 ? -1 : 1;
+          ctx.beginPath();
+          ctx.moveTo(cx, pyAct + vecLen + dir * 5);
+          ctx.lineTo(cx - 4.5, pyAct + vecLen - dir * 3);
+          ctx.lineTo(cx + 4.5, pyAct + vecLen - dir * 3);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // 8. Glowing anti-gravity probe (Actual RK4 particle)
+        const glow = ctx.createRadialGradient(cx, pyAct, 2, cx, pyAct, 28);
+        glow.addColorStop(0, zone.color);
+        glow.addColorStop(0.45, `${zone.color}55`);
+        glow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(cx, pyAct, 28, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#F8FAFC';
+        ctx.strokeStyle = zone.color;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(cx, pyAct, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // 9. Probe HUD label
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = '600 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(`y=${yAct.toFixed(2)}m`, cx + 18, pyAct - 2);
+        ctx.fillStyle = '#94A3B8';
+        ctx.fillText(`v=${vAct >= 0 ? '+' : ''}${vAct.toFixed(2)}m/s`, cx + 18, pyAct + 11);
+
+        ctx.restore();
+      }, [data, playIndex]);
+
+      return <canvas ref={canvasRef} className="w-full h-[360px] rounded-xl bg-slate-950/70 border border-slate-800/80" />;
+    }
+
+    // -------------------------------------------------------------------------
+    // Main Dashboard App
+    // -------------------------------------------------------------------------
+    function App() {
+      const [y0, setY0] = useState(6.5);
+      const [v0, setV0] = useState(4.0);
+      const [mu, setMu] = useState(0.12);
+      const [simData, setSimData] = useState(null);
+      const [health, setHealth] = useState(null);
+      const [loading, setLoading] = useState(false);
+      const [errorMsg, setErrorMsg] = useState('');
+
+      const [showGrid, setShowGrid] = useState(true);
+      const [highContrast, setHighContrast] = useState(true);
+      const [chartMode, setChartMode] = useState('both'); // 'both' | 'position' | 'velocity'
+
+      const [playIndex, setPlayIndex] = useState(0);
+      const [isPlaying, setIsPlaying] = useState(true);
+      const [speed, setSpeed] = useState(1);
+
+      const [drawerOpen, setDrawerOpen] = useState(true);
+      const [activeTab, setActiveTab] = useState('physics'); // 'physics' | 'pytorch'
+
+      const runInference = useCallback(async (nextY0 = y0, nextV0 = v0, nextMu = mu, resetPlay = true) => {
+        setLoading(true);
+        setErrorMsg('');
+        try {
+          const resp = await fetch('/api/simulate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ y0: nextY0, v0: nextV0, mu: nextMu, t_max: 10.0, steps: 121 }),
+          });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const payload = await resp.json();
+          setSimData(payload);
+          if (resetPlay) {
+            setPlayIndex(0);
+            setIsPlaying(true);
+          }
+        } catch (err) {
+          setErrorMsg(`Inference request failed: ${err.message}`);
+        } finally {
+          setLoading(false);
+        }
+      }, [y0, v0, mu]);
+
+      useEffect(() => {
+        fetch('/api/health')
+          .then((r) => r.json())
+          .then(setHealth)
+          .catch(() => {});
+        runInference(6.5, 4.0, 0.12, true);
+      }, []);
+
+      // Debounced live update when sliders move
+      useEffect(() => {
+        const timer = setTimeout(() => {
+          runInference(y0, v0, mu, false);
+        }, 110);
+        return () => clearTimeout(timer);
+      }, [y0, v0, mu]);
+
+      // Animation loop for 2D physics chamber & chart playhead
+      useEffect(() => {
+        if (!isPlaying || !simData) return;
+        const total = simData.t.length;
+        const intervalMs = Math.max(16, Math.round(55 / speed));
+        const id = setInterval(() => {
+          setPlayIndex((prev) => (prev + 1 >= total ? 0 : prev + 1));
+        }, intervalMs);
+        return () => clearInterval(id);
+      }, [isPlaying, simData, speed]);
+
+      const handleReset = () => {
+        setY0(6.5);
+        setV0(4.0);
+        setMu(0.12);
+        setPlayIndex(0);
+        setIsPlaying(true);
+        runInference(6.5, 4.0, 0.12, true);
+      };
+
+      const applyPreset = (preset) => {
+        setY0(preset.y0);
+        setV0(preset.v0);
+        setMu(preset.mu);
+        setPlayIndex(0);
+        setIsPlaying(true);
+      };
+
+      const currentSample = useMemo(() => {
+        if (!simData) return { t: 0, y: y0, v: v0, a: 0, zone: getZoneInfo(y0) };
+        const idx = Math.min(playIndex, simData.t.length - 1);
+        const yCur = simData.y_actual[idx];
+        return {
+          t: simData.t[idx],
+          y: yCur,
+          v: simData.v_actual[idx],
+          a: simData.a_actual[idx],
+          zone: getZoneInfo(yCur),
+        };
+      }, [simData, playIndex, y0, v0]);
+
+      const metrics = simData?.metrics;
+      const terminalZoneInfo = metrics ? getZoneInfo(metrics.terminal_altitude) : ZONES[1];
+
+      return (
+        <div className={`min-h-screen relative ${showGrid ? 'cyber-grid' : ''}`}>
+          <div className="scanline-overlay pointer-events-none fixed inset-0 z-0" />
+
+          <div className="relative z-10 max-w-[1600px] mx-auto px-4 sm:px-6 py-5 space-y-5">
+            {/* =================================================================
+                HEADER & TELEMETRY STATUS BAR
+               ================================================================= */}
+            <header className="backdrop-blur-md bg-slate-900/70 border border-slate-800/90 rounded-2xl p-4 shadow-cyanGlow">
+              <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+                <div className="flex items-start sm:items-center gap-3.5">
+                  <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-cyan-400/20 to-purple-600/30 border border-cyan-400/40 flex items-center justify-center shadow-cyanGlow">
+                    <Icon name="Zap" className="w-6 h-6 text-[#00F0FF]" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h1 className="text-lg sm:text-xl font-bold tracking-wider text-white font-mono">
+                        ANTI-GRAVITY <span className="text-[#00F0FF]">//</span> TRAJECTORY PREDICTOR <span className="text-[#8A2BE2]">v1.0</span>
+                      </h1>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 mt-2">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono bg-slate-950/80 border border-cyan-500/30 text-cyan-300">
+                        <Icon name="Cpu" className="w-3.5 h-3.5 text-[#00F0FF]" />
+                        Model: TrajectoryNet (Residual SiLU MLP)
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono bg-slate-950/80 border border-purple-500/35 text-purple-300">
+                        <Icon name="Activity" className="w-3.5 h-3.5 text-[#8A2BE2]" />
+                        Integrator: RK4
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono bg-emerald-950/50 border border-emerald-500/40 text-emerald-300">
+                        <span className="w-2 h-2 rounded-full bg-[#00FF9D] animate-pulse" />
+                        Physics Engine: {health?.status === 'active' ? 'Active' : 'Initializing'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quick Controls */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    onClick={() => setShowGrid((g) => !g)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-mono border transition ${
+                      showGrid
+                        ? 'bg-cyan-500/15 border-cyan-400/50 text-cyan-200'
+                        : 'bg-slate-950/60 border-slate-700 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Icon name="Grid" className="w-3.5 h-3.5" />
+                    Grid {showGrid ? 'ON' : 'OFF'}
+                  </button>
+
+                  <button
+                    onClick={() => setHighContrast((h) => !h)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-mono border transition ${
+                      highContrast
+                        ? 'bg-purple-500/15 border-purple-400/50 text-purple-200'
+                        : 'bg-slate-950/60 border-slate-700 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Icon name="Sparkles" className="w-3.5 h-3.5" />
+                    Neon {highContrast ? 'MAX' : 'SOFT'}
+                  </button>
+
+                  <button
+                    onClick={handleReset}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-mono bg-slate-950/80 hover:bg-slate-800 border border-slate-700 text-slate-200 transition"
+                  >
+                    <Icon name="RotateCcw" className="w-3.5 h-3.5" />
+                    Reset Simulation
+                  </button>
+
+                  <button
+                    onClick={() => runInference(y0, v0, mu, true)}
+                    disabled={loading}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-mono font-semibold bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 text-slate-950 shadow-cyanGlow transition disabled:opacity-60"
+                  >
+                    <Icon name="Play" className="w-3.5 h-3.5" />
+                    {loading ? 'Running...' : 'Run Inference'}
+                  </button>
+                </div>
+              </div>
+
+              {errorMsg && (
+                <div className="mt-3 px-3 py-2 rounded-lg bg-rose-950/60 border border-rose-500/40 text-xs font-mono text-rose-300">
+                  {errorMsg}
+                </div>
+              )}
+            </header>
+
+            {/* =================================================================
+                MAIN 12-COL TELEMETRY GRID
+               ================================================================= */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* LEFT SIDEBAR: Interactive Controls & Zone Threshold Visualizer */}
+              <aside className="lg:col-span-3 space-y-5">
+                {/* Physics Parameters Sliders */}
+                <section className="backdrop-blur-md bg-slate-900/60 border border-slate-800 rounded-2xl p-4 space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                    <h2 className="text-xs font-mono uppercase tracking-widest text-[#00F0FF] flex items-center gap-2">
+                      <Icon name="Sliders" className="w-4 h-4" />
+                      Physics Parameters
+                    </h2>
+                    <span className="text-[11px] font-mono text-slate-400">Live RK4 + NN</span>
+                  </div>
+
+                  {/* y0 slider */}
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <label htmlFor="slider-y0" className="text-slate-300 font-medium">Initial Height (y₀)</label>
+                      <span className="font-mono text-[#00F0FF] font-semibold">{y0.toFixed(1)} m</span>
+                    </div>
+                    <input
+                      id="slider-y0"
+                      type="range"
+                      min="0.0"
+                      max="20.0"
+                      step="0.1"
+                      value={y0}
+                      onChange={(e) => setY0(parseFloat(e.target.value))}
+                      className="w-full cyber-slider"
+                    />
+                    <div className="flex justify-between text-[10px] font-mono text-slate-500">
+                      <span>0.0 m</span><span>10.0 m</span><span>20.0 m</span>
+                    </div>
+                  </div>
+
+                  {/* v0 slider */}
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <label htmlFor="slider-v0" className="text-slate-300 font-medium">Initial Velocity (v₀)</label>
+                      <span className="font-mono text-[#00FF9D] font-semibold">
+                        {v0 >= 0 ? '+' : ''}{v0.toFixed(1)} m/s
+                      </span>
+                    </div>
+                    <input
+                      id="slider-v0"
+                      type="range"
+                      min="-10.0"
+                      max="20.0"
+                      step="0.1"
+                      value={v0}
+                      onChange={(e) => setV0(parseFloat(e.target.value))}
+                      className="w-full cyber-slider"
+                    />
+                    <div className="flex justify-between text-[10px] font-mono text-slate-500">
+                      <span>-10.0</span><span>0.0</span><span>+20.0 m/s</span>
+                    </div>
+                  </div>
+
+                  {/* Drag mu slider */}
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <label htmlFor="slider-mu" className="text-slate-300 font-medium">Drag Coefficient (μ)</label>
+                      <span className="font-mono text-purple-300 font-semibold">{mu.toFixed(2)}</span>
+                    </div>
+                    <input
+                      id="slider-mu"
+                      type="range"
+                      min="0.00"
+                      max="0.50"
+                      step="0.01"
+                      value={mu}
+                      onChange={(e) => setMu(parseFloat(e.target.value))}
+                      className="w-full cyber-slider"
+                    />
+                    <div className="flex justify-between text-[10px] font-mono text-slate-500">
+                      <span>0.00</span><span>0.12 (trained)</span><span>0.50</span>
+                    </div>
+                  </div>
+
+                  {/* Quick Presets */}
+                  <div className="pt-1">
+                    <div className="text-[11px] font-mono text-slate-400 mb-2">Launch Presets</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {PRESETS.map((p) => (
+                        <button
+                          key={p.label}
+                          onClick={() => applyPreset(p)}
+                          className="px-2.5 py-1.5 rounded-lg text-[11px] font-mono bg-slate-950/80 hover:bg-cyan-500/15 border border-slate-800 hover:border-cyan-400/50 text-slate-300 hover:text-cyan-200 transition text-left"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+
+                {/* Zone Threshold Visualizer */}
+                <section className="backdrop-blur-md bg-slate-900/60 border border-slate-800 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                    <h2 className="text-xs font-mono uppercase tracking-widest text-purple-300 flex items-center gap-2">
+                      <Icon name="Layers" className="w-4 h-4 text-[#8A2BE2]" />
+                      Zone Thresholds
+                    </h2>
+                    <span className="text-[11px] font-mono text-slate-400">Live Active</span>
+                  </div>
+
+                  <div className="space-y-2">
+                    {ZONES.map((z) => {
+                      const isActive = currentSample.zone.id === z.id;
+                      return (
+                        <div
+                          key={z.id}
+                          className={`rounded-xl p-2.5 border bg-gradient-to-r ${z.barClass} transition-all ${
+                            isActive ? 'ring-1 ring-white/60 scale-[1.01] shadow-lg' : 'opacity-75'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-white flex items-center gap-2">
+                              <span className={`w-2 h-2 rounded-full ${z.dotClass} ${isActive ? 'animate-ping' : ''}`} />
+                              {z.name}
+                            </span>
+                            {isActive && (
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950/80 text-white border border-white/20">
+                                ACTIVE
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex justify-between text-[11px] font-mono text-slate-300 mt-1">
+                            <span>{z.range}</span>
+                            <span>{z.accel}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* Model Hyperparameters */}
+                <section className="backdrop-blur-md bg-slate-900/60 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                  <h2 className="text-xs font-mono uppercase tracking-widest text-emerald-300 border-b border-slate-800 pb-2 flex items-center gap-2">
+                    <Icon name="Gauge" className="w-4 h-4 text-[#00FF9D]" />
+                    Model Hyperparameters
+                  </h2>
+                  <div className="grid grid-cols-1 gap-2 text-xs font-mono">
+                    <div className="flex justify-between items-center bg-slate-950/60 px-3 py-2 rounded-lg border border-slate-800/80">
+                      <span className="text-slate-400">Learning Rate</span>
+                      <span className="text-[#00F0FF]">1e-3 <span className="text-[10px] text-slate-500">(ckpt 3e-3)</span></span>
+                    </div>
+                    <div className="flex justify-between items-center bg-slate-950/60 px-3 py-2 rounded-lg border border-slate-800/80">
+                      <span className="text-slate-400">Optimizer</span>
+                      <span className="text-purple-300">AdamW</span>
+                    </div>
+                    <div className="flex justify-between items-center bg-slate-950/60 px-3 py-2 rounded-lg border border-slate-800/80">
+                      <span className="text-slate-400">Scheduler</span>
+                      <span className="text-[#00FF9D]">CosineAnnealingLR</span>
+                    </div>
+                  </div>
+                </section>
+              </aside>
+
+              {/* CENTER & RIGHT COLUMNS */}
+              <main className="lg:col-span-9 space-y-5">
+                {/* 4 Metrics Summary Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  <div className="backdrop-blur-md bg-slate-900/60 border border-slate-800 hover:border-cyan-500/40 rounded-2xl p-4 transition">
+                    <div className="flex items-center justify-between text-xs text-slate-400 font-mono">
+                      <span>MSE LOSS (RK4 vs NN)</span>
+                      <Icon name="Activity" className="w-4 h-4 text-[#00F0FF]" />
+                    </div>
+                    <div className="mt-2 text-2xl font-bold font-mono text-[#00F0FF]">
+                      {metrics ? metrics.mse_loss.toFixed(5) : '0.00000'}
+                    </div>
+                    <div className="mt-1 text-[11px] font-mono text-slate-400">
+                      Pos RMSE: {metrics ? metrics.pos_rmse.toFixed(3) : '0.000'} m | Vel RMSE: {metrics ? metrics.vel_rmse.toFixed(3) : '0.000'} m/s
+                    </div>
+                  </div>
+
+                  <div className="backdrop-blur-md bg-slate-900/60 border border-slate-800 hover:border-emerald-500/40 rounded-2xl p-4 transition">
+                    <div className="flex items-center justify-between text-xs text-slate-400 font-mono">
+                      <span>MAX ALTITUDE REACHED</span>
+                      <Icon name="ArrowUpRight" className="w-4 h-4 text-[#00FF9D]" />
+                    </div>
+                    <div className="mt-2 text-2xl font-bold font-mono text-[#00FF9D]">
+                      {metrics ? `${metrics.max_altitude.toFixed(2)} m` : '--'}
+                    </div>
+                    <div className="mt-1 text-[11px] font-mono text-slate-400">
+                      Min Altitude: {metrics ? `${metrics.min_altitude.toFixed(2)} m` : '--'}
+                    </div>
+                  </div>
+
+                  <div className="backdrop-blur-md bg-slate-900/60 border border-slate-800 hover:border-purple-500/40 rounded-2xl p-4 transition">
+                    <div className="flex items-center justify-between text-xs text-slate-400 font-mono">
+                      <span>PEAK VELOCITY</span>
+                      <Icon name="Zap" className="w-4 h-4 text-[#8A2BE2]" />
+                    </div>
+                    <div className="mt-2 text-2xl font-bold font-mono text-purple-300">
+                      {metrics ? `${metrics.peak_velocity >= 0 ? '+' : ''}${metrics.peak_velocity.toFixed(2)} m/s` : '--'}
+                    </div>
+                    <div className="mt-1 text-[11px] font-mono text-slate-400">
+                      At t = 10.0s: {metrics ? `${metrics.terminal_velocity >= 0 ? '+' : ''}${metrics.terminal_velocity.toFixed(2)} m/s` : '--'}
+                    </div>
+                  </div>
+
+                  <div className="backdrop-blur-md bg-slate-900/60 border border-slate-800 hover:border-rose-500/40 rounded-2xl p-4 transition">
+                    <div className="flex items-center justify-between text-xs text-slate-400 font-mono">
+                      <span>TERMINAL VELOCITY ZONE</span>
+                      <Icon name="Compass" className="w-4 h-4 text-amber-400" />
+                    </div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <span className={`px-2.5 py-1 rounded-lg text-sm font-bold font-mono border ${terminalZoneInfo.badgeClass}`}>
+                        {metrics ? metrics.terminal_zone : '--'}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 text-[11px] font-mono text-slate-400">
+                      Final y(10s): {metrics ? `${metrics.terminal_altitude.toFixed(2)} m` : '--'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Charts + 2D Chamber Grid */}
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+                  {/* Center Charts (8 cols) */}
+                  <div className="xl:col-span-8 space-y-5">
+                    {/* Real-Time Trajectory Chart */}
+                    <section className="backdrop-blur-md bg-slate-900/60 border border-slate-800 rounded-2xl p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <div>
+                          <h2 className="text-sm font-semibold text-white tracking-wide flex items-center gap-2">
+                            <span className="w-2 h-2 rounded-full bg-[#00F0FF]" />
+                            Real-Time Trajectory Comparison (0 - 10s)
+                          </h2>
+                          <p className="text-xs font-mono text-slate-400 mt-0.5">
+                            Actual Physics (RK4) vs. PyTorch TrajectoryNet Predictions
+                          </p>
+                        </div>
+
+                        <div className="inline-flex rounded-xl bg-slate-950/80 border border-slate-800 p-1 text-[11px] font-mono">
+                          {[
+                            { id: 'both', label: 'Both (y & v)' },
+                            { id: 'position', label: 'Position y(t)' },
+                            { id: 'velocity', label: 'Velocity v(t)' },
+                          ].map((tab) => (
+                            <button
+                              key={tab.id}
+                              onClick={() => setChartMode(tab.id)}
+                              className={`px-2.5 py-1 rounded-lg transition ${
+                                chartMode === tab.id
+                                  ? 'bg-cyan-500/20 text-[#00F0FF] border border-cyan-400/40'
+                                  : 'text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <TrajectoryChart
+                        data={simData}
+                        chartMode={chartMode}
+                        playIndex={playIndex}
+                        highContrast={highContrast}
+                      />
+                    </section>
+
+                    {/* Phase Space Diagram */}
+                    <section className="backdrop-blur-md bg-slate-900/60 border border-slate-800 rounded-2xl p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <div>
+                          <h2 className="text-sm font-semibold text-white tracking-wide flex items-center gap-2">
+                            <span className="w-2 h-2 rounded-full bg-[#8A2BE2]" />
+                            Phase Space Diagram (y vs. v) & Attractor Equilibria
+                          </h2>
+                          <p className="text-xs font-mono text-slate-400 mt-0.5">
+                            State-space orbits, stable attractors (diamonds), and saddle threshold (cross)
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(simData?.equilibria || []).map((eq, i) => (
+                            <span
+                              key={i}
+                              className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                                eq.type.includes('Stable')
+                                  ? 'bg-amber-500/10 border-amber-400/40 text-amber-300'
+                                  : 'bg-rose-500/10 border-rose-400/40 text-rose-300'
+                              }`}
+                            >
+                              {eq.type.split(' ')[0]} @ {eq.y.toFixed(2)}m
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      <PhaseSpaceChart data={simData} playIndex={playIndex} />
+                    </section>
+                  </div>
+
+                  {/* Right Column: Live 2D Physics Canvas Animation (4 cols) */}
+                  <section className="xl:col-span-4 backdrop-blur-md bg-slate-900/60 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between space-y-4">
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-[#00FF9D] animate-pulse" />
+                          2D Anti-Gravity Chamber
+                        </h2>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-mono border ${currentSample.zone.badgeClass}`}>
+                          {currentSample.zone.name}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-mono text-slate-400 mb-3">
+                        Solid Orb = RK4 Actual | Dashed Ring = TrajectoryNet NN
+                      </p>
+
+                      <PhysicsChamberCanvas data={simData} playIndex={playIndex} />
+                    </div>
+
+                    {/* Live Telemetry Readout */}
+                    <div className="grid grid-cols-3 gap-2 text-center font-mono bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+                      <div>
+                        <div className="text-[10px] text-slate-400">TIME t</div>
+                        <div className="text-sm font-bold text-[#00F0FF]">{currentSample.t.toFixed(2)}s</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">HEIGHT y</div>
+                        <div className="text-sm font-bold text-white">{currentSample.y.toFixed(2)}m</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">ACCEL a</div>
+                        <div className="text-sm font-bold text-[#00FF9D]">
+                          {currentSample.a >= 0 ? '+' : ''}{currentSample.a.toFixed(1)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Playback Controls */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          onClick={() => setIsPlaying((p) => !p)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-[#00F0FF] transition"
+                        >
+                          <Icon name={isPlaying ? 'Pause' : 'Play'} className="w-3.5 h-3.5" />
+                          {isPlaying ? 'Pause' : 'Play'}
+                        </button>
+
+                        <div className="inline-flex rounded-lg bg-slate-950/80 border border-slate-800 p-0.5 text-[11px] font-mono">
+                          {[0.5, 1, 2].map((spd) => (
+                            <button
+                              key={spd}
+                              onClick={() => setSpeed(spd)}
+                              className={`px-2 py-1 rounded ${
+                                speed === spd ? 'bg-purple-500/30 text-purple-200' : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              {spd}x
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <input
+                        type="range"
+                        min="0"
+                        max={simData ? simData.t.length - 1 : 120}
+                        value={playIndex}
+                        onChange={(e) => {
+                          setIsPlaying(false);
+                          setPlayIndex(parseInt(e.target.value, 10));
+                        }}
+                        className="w-full cyber-slider"
+                      />
+                    </div>
+                  </section>
+                </div>
+              </main>
+            </div>
+
+            {/* =================================================================
+                COLLAPSIBLE CODE & ARCHITECTURE DRAWER
+               ================================================================= */}
+            <section className="backdrop-blur-md bg-slate-900/65 border border-slate-800 rounded-2xl overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-800/90 bg-slate-950/50">
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => setDrawerOpen((o) => !o)}
+                    className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-slate-200 hover:text-[#00F0FF] transition"
+                  >
+                    <Icon name="Terminal" className="w-4 h-4 text-[#00F0FF]" />
+                    Code & Architecture Drawer
+                    <Icon name={drawerOpen ? 'ChevronUp' : 'ChevronDown'} className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {drawerOpen && (
+                  <div className="inline-flex rounded-xl bg-slate-900 border border-slate-800 p-1 text-xs font-mono">
+                    <button
+                      onClick={() => setActiveTab('physics')}
+                      className={`px-3 py-1 rounded-lg transition ${
+                        activeTab === 'physics'
+                          ? 'bg-cyan-500/20 text-[#00F0FF] border border-cyan-400/40'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Physics Formula Details
+                    </button>
+                    <button
+                      onClick={() => setActiveTab('pytorch')}
+                      className={`px-3 py-1 rounded-lg transition ${
+                        activeTab === 'pytorch'
+                          ? 'bg-purple-500/20 text-purple-300 border border-purple-400/40'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      PyTorch Model Specs
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {drawerOpen && (
+                <div className="p-4 sm:p-5">
+                  {activeTab === 'physics' ? (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 font-mono text-xs">
+                      <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-2">
+                        <div className="text-[#00F0FF] font-semibold mb-2">Smooth Anti-Gravity Acceleration Profile a(y, v)</div>
+                        <pre className="text-slate-300 whitespace-pre-wrap leading-relaxed">
+{`dy/dt = v
+dv/dt = a(y, v) = -g
+                  + a_lift    * sigmoid(k_lift  * (y - y_lift))
+                  - a_ceil    * sigmoid(k_ceil  * (y - y_ceil))
+                  + a_floor   * sigmoid(-k_floor * (y - y_floor))
+                  - mu * v`}
+                        </pre>
+                      </div>
+                      <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-2">
+                        <div className="text-[#00FF9D] font-semibold mb-2">Zone Constants & RK4 Integration</div>
+                        <div className="grid grid-cols-2 gap-2 text-slate-300">
+                          <div>g (Gravity): <span className="text-rose-300">9.81 m/s²</span></div>
+                          <div>y_lift / a_lift: <span className="text-emerald-300">5.0 m / +16.0 m/s²</span></div>
+                          <div>y_ceil / a_ceil: <span className="text-purple-300">15.0 m / -22.0 m/s²</span></div>
+                          <div>Drag coeff (μ): <span className="text-cyan-300">{mu.toFixed(2)} s⁻¹</span></div>
+                          <div>Integrator: <span className="text-white">4th-Order Runge-Kutta</span></div>
+                          <div>Substeps: <span className="text-white">10 per output frame</span></div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 font-mono text-xs">
+                      <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-2">
+                        <div className="text-purple-300 font-semibold mb-2">TrajectoryNet Forward Pipeline</div>
+                        <pre className="text-slate-300 whitespace-pre-wrap leading-relaxed">
+{`Input Tensor:       [y0_norm, v0_norm, t_norm]      -> (B, 3)
+Sinusoidal Embed:   cat([x, sin(k*pi*t), cos(...)]) -> (B, 11)  [k=1..4]
+Input Projection:   Linear(11, 128) + SiLU          -> (B, 128)
+Residual Backbone:  3 x ResidualBlock(128, SiLU)    -> (B, 128)
+Output Head:        Linear(128, 2) -> [y_hat, v_hat]-> (B, 2)`}
+                        </pre>
+                      </div>
+                      <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-2">
+                        <div className="text-[#00F0FF] font-semibold mb-2">Checkpoint Telemetry & Training Specs</div>
+                        <div className="grid grid-cols-2 gap-2 text-slate-300">
+                          <div>Parameters: <span className="text-white">{health ? health.parameter_count.toLocaleString() : '100,866'}</span></div>
+                          <div>Loss Function: <span className="text-[#00F0FF]">nn.MSELoss()</span></div>
+                          <div>Optimizer / Sched: <span className="text-purple-300">AdamW / Cosine</span></div>
+                          <div>Trained Window: <span className="text-white">t ∈ [0, 6.0 s], μ = 0.12</span></div>
+                          <div>Test Pos RMSE: <span className="text-[#00FF9D]">{health?.checkpoint_metrics?.pos_rmse_m ? `${health.checkpoint_metrics.pos_rmse_m.toFixed(4)} m` : '0.3455 m'}</span></div>
+                          <div>Test Vel RMSE: <span className="text-[#00FF9D]">{health?.checkpoint_metrics?.vel_rmse_m_s ? `${health.checkpoint_metrics.vel_rmse_m_s.toFixed(4)} m/s` : '0.2807 m/s'}</span></div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>

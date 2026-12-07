@@ -63,6 +63,101 @@ def plot_acceleration_profile(
     plt.close(fig)
 
 
+ZONE_LABELS = [
+    "Floor\n(<0.8 m)",
+    "Normal Gravity\n(0.8-5 m)",
+    "Anti-Gravity Lift\n(5-15 m)",
+    "Ceiling Pull\n(>=15 m)",
+]
+
+
+def classify_altitude_zones(y: np.ndarray, config: AntiGravityConfig) -> np.ndarray:
+    """Map continuous vertical positions y (m) to discrete acceleration zone indices (0..3)."""
+    bins = np.array(
+        [config.floor_altitude, config.lift_altitude, config.ceiling_altitude],
+        dtype=np.float64,
+    )
+    return np.digitize(y, bins, right=False)
+
+
+def compute_zone_confusion_matrix(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    config: AntiGravityConfig,
+) -> np.ndarray:
+    """Compute a 4x4 confusion matrix (rows=actual zone, cols=predicted zone)."""
+    true_cls = classify_altitude_zones(y_true, config)
+    pred_cls = classify_altitude_zones(y_pred, config)
+    flat_idx = true_cls * 4 + pred_cls
+    return np.bincount(flat_idx, minlength=16).reshape(4, 4)
+
+
+def plot_zone_confusion_matrix(
+    model: TrajectoryNet,
+    split: TrajectorySplit,
+    config: AntiGravityConfig,
+    device: torch.device,
+    output_path: Path,
+    show: bool = False,
+) -> np.ndarray:
+    """Evaluate predicted vs. actual altitude-zone confusion matrix on the unseen test set."""
+    model.eval()
+    with torch.no_grad():
+        x_test = torch.from_numpy(split.test_x).to(device)
+        y_pred_scaled = model(x_test)
+        y_pred = split.y_scaler.inverse_transform_tensor(y_pred_scaled).cpu().numpy()
+        y_true = split.y_scaler.inverse_transform_tensor(
+            torch.from_numpy(split.test_y).to(device)
+        ).cpu().numpy()
+
+    cm = compute_zone_confusion_matrix(y_true[:, 0], y_pred[:, 0], config)
+    row_sums = np.maximum(cm.sum(axis=1, keepdims=True), 1)
+    cm_norm = (cm / row_sums) * 100.0
+    overall_acc = (np.trace(cm) / max(int(cm.sum()), 1)) * 100.0
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5.2), dpi=150)
+
+    # Panel 1: Raw Counts
+    im0 = axes[0].imshow(cm, cmap="Blues")
+    fig.colorbar(im0, ax=axes[0], fraction=0.046, pad=0.04)
+    axes[0].set_title("Altitude Zone Confusion Matrix (Counts)")
+    thresh0 = cm.max() * 0.55 if cm.max() > 0 else 1.0
+    for r in range(4):
+        for c in range(4):
+            color = "white" if cm[r, c] > thresh0 else "#0f172a"
+            axes[0].text(c, r, f"{cm[r, c]:,}", ha="center", va="center", color=color, fontsize=10, fontweight="bold")
+
+    # Panel 2: Row-Normalized Recall (%)
+    im1 = axes[1].imshow(cm_norm, cmap="Greens", vmin=0.0, vmax=100.0)
+    fig.colorbar(im1, ax=axes[1], fraction=0.046, pad=0.04, label="%")
+    axes[1].set_title("Row-Normalized Recall (%)")
+    for r in range(4):
+        for c in range(4):
+            color = "white" if cm_norm[r, c] > 55.0 else "#0f172a"
+            axes[1].text(c, r, f"{cm_norm[r, c]:.1f}%", ha="center", va="center", color=color, fontsize=10, fontweight="bold")
+
+    for ax in axes:
+        ax.set_xticks(np.arange(4))
+        ax.set_yticks(np.arange(4))
+        ax.set_xticklabels(ZONE_LABELS, fontsize=8.5)
+        ax.set_yticklabels(ZONE_LABELS, fontsize=8.5)
+        ax.set_xlabel("Predicted Zone")
+        ax.set_ylabel("Actual Zone")
+
+    fig.suptitle(
+        f"Unseen Test Set Altitude-Regime Confusion Matrix (Accuracy: {overall_acc:.2f}%, N={int(cm.sum()):,})",
+        fontsize=12.5,
+        y=0.99,
+    )
+    fig.tight_layout()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path)
+    if show:
+        plt.show()
+    plt.close(fig)
+    return cm
+
+
 def plot_training_curves(
     history: dict[str, list[float]],
     output_path: Path,
@@ -85,6 +180,101 @@ def plot_training_curves(
     if show:
         plt.show()
     plt.close(fig)
+
+
+ZONE_LABELS = [
+    "Floor\n(<0.8 m)",
+    "Normal Gravity\n(0.8-5 m)",
+    "Anti-Gravity Lift\n(5-15 m)",
+    "Ceiling Pull\n(>=15 m)",
+]
+
+
+def classify_altitude_zones(y: np.ndarray, config: AntiGravityConfig) -> np.ndarray:
+    """Map continuous vertical positions y (m) to discrete acceleration zone indices (0..3)."""
+    bins = np.array(
+        [config.floor_altitude, config.lift_altitude, config.ceiling_altitude],
+        dtype=np.float64,
+    )
+    return np.digitize(y, bins, right=False)
+
+
+def compute_zone_confusion_matrix(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    config: AntiGravityConfig,
+) -> np.ndarray:
+    """Compute a 4x4 confusion matrix (rows=actual zone, cols=predicted zone)."""
+    true_cls = classify_altitude_zones(y_true, config)
+    pred_cls = classify_altitude_zones(y_pred, config)
+    flat_idx = true_cls * 4 + pred_cls
+    return np.bincount(flat_idx, minlength=16).reshape(4, 4)
+
+
+def plot_zone_confusion_matrix(
+    model: TrajectoryNet,
+    split: TrajectorySplit,
+    config: AntiGravityConfig,
+    device: torch.device,
+    output_path: Path,
+    show: bool = False,
+) -> np.ndarray:
+    """Evaluate predicted vs. actual altitude-zone confusion matrix on the unseen test set."""
+    model.eval()
+    with torch.no_grad():
+        x_test = torch.from_numpy(split.test_x).to(device)
+        y_pred_scaled = model(x_test)
+        y_pred = split.y_scaler.inverse_transform_tensor(y_pred_scaled).cpu().numpy()
+        y_true = split.y_scaler.inverse_transform_tensor(
+            torch.from_numpy(split.test_y).to(device)
+        ).cpu().numpy()
+
+    cm = compute_zone_confusion_matrix(y_true[:, 0], y_pred[:, 0], config)
+    row_sums = np.maximum(cm.sum(axis=1, keepdims=True), 1)
+    cm_norm = (cm / row_sums) * 100.0
+    overall_acc = (np.trace(cm) / max(int(cm.sum()), 1)) * 100.0
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5.2), dpi=150)
+
+    # Panel 1: Raw Counts
+    im0 = axes[0].imshow(cm, cmap="Blues")
+    fig.colorbar(im0, ax=axes[0], fraction=0.046, pad=0.04)
+    axes[0].set_title("Altitude Zone Confusion Matrix (Counts)")
+    thresh0 = cm.max() * 0.55 if cm.max() > 0 else 1.0
+    for r in range(4):
+        for c in range(4):
+            color = "white" if cm[r, c] > thresh0 else "#0f172a"
+            axes[0].text(c, r, f"{cm[r, c]:,}", ha="center", va="center", color=color, fontsize=10, fontweight="bold")
+
+    # Panel 2: Row-Normalized Recall (%)
+    im1 = axes[1].imshow(cm_norm, cmap="Greens", vmin=0.0, vmax=100.0)
+    fig.colorbar(im1, ax=axes[1], fraction=0.046, pad=0.04, label="%")
+    axes[1].set_title("Row-Normalized Recall (%)")
+    for r in range(4):
+        for c in range(4):
+            color = "white" if cm_norm[r, c] > 55.0 else "#0f172a"
+            axes[1].text(c, r, f"{cm_norm[r, c]:.1f}%", ha="center", va="center", color=color, fontsize=10, fontweight="bold")
+
+    for ax in axes:
+        ax.set_xticks(np.arange(4))
+        ax.set_yticks(np.arange(4))
+        ax.set_xticklabels(ZONE_LABELS, fontsize=8.5)
+        ax.set_yticklabels(ZONE_LABELS, fontsize=8.5)
+        ax.set_xlabel("Predicted Zone")
+        ax.set_ylabel("Actual Zone")
+
+    fig.suptitle(
+        f"Unseen Test Set Altitude-Regime Confusion Matrix (Accuracy: {overall_acc:.2f}%, N={int(cm.sum()):,})",
+        fontsize=12.5,
+        y=0.99,
+    )
+    fig.tight_layout()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path)
+    if show:
+        plt.show()
+    plt.close(fig)
+    return cm
 
 
 def plot_predicted_vs_actual(
@@ -156,6 +346,101 @@ def plot_predicted_vs_actual(
     plt.close(fig)
 
 
+ZONE_LABELS = [
+    "Floor\n(<0.8 m)",
+    "Normal Gravity\n(0.8-5 m)",
+    "Anti-Gravity Lift\n(5-15 m)",
+    "Ceiling Pull\n(>=15 m)",
+]
+
+
+def classify_altitude_zones(y: np.ndarray, config: AntiGravityConfig) -> np.ndarray:
+    """Map continuous vertical positions y (m) to discrete acceleration zone indices (0..3)."""
+    bins = np.array(
+        [config.floor_altitude, config.lift_altitude, config.ceiling_altitude],
+        dtype=np.float64,
+    )
+    return np.digitize(y, bins, right=False)
+
+
+def compute_zone_confusion_matrix(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    config: AntiGravityConfig,
+) -> np.ndarray:
+    """Compute a 4x4 confusion matrix (rows=actual zone, cols=predicted zone)."""
+    true_cls = classify_altitude_zones(y_true, config)
+    pred_cls = classify_altitude_zones(y_pred, config)
+    flat_idx = true_cls * 4 + pred_cls
+    return np.bincount(flat_idx, minlength=16).reshape(4, 4)
+
+
+def plot_zone_confusion_matrix(
+    model: TrajectoryNet,
+    split: TrajectorySplit,
+    config: AntiGravityConfig,
+    device: torch.device,
+    output_path: Path,
+    show: bool = False,
+) -> np.ndarray:
+    """Evaluate predicted vs. actual altitude-zone confusion matrix on the unseen test set."""
+    model.eval()
+    with torch.no_grad():
+        x_test = torch.from_numpy(split.test_x).to(device)
+        y_pred_scaled = model(x_test)
+        y_pred = split.y_scaler.inverse_transform_tensor(y_pred_scaled).cpu().numpy()
+        y_true = split.y_scaler.inverse_transform_tensor(
+            torch.from_numpy(split.test_y).to(device)
+        ).cpu().numpy()
+
+    cm = compute_zone_confusion_matrix(y_true[:, 0], y_pred[:, 0], config)
+    row_sums = np.maximum(cm.sum(axis=1, keepdims=True), 1)
+    cm_norm = (cm / row_sums) * 100.0
+    overall_acc = (np.trace(cm) / max(int(cm.sum()), 1)) * 100.0
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5.2), dpi=150)
+
+    # Panel 1: Raw Counts
+    im0 = axes[0].imshow(cm, cmap="Blues")
+    fig.colorbar(im0, ax=axes[0], fraction=0.046, pad=0.04)
+    axes[0].set_title("Altitude Zone Confusion Matrix (Counts)")
+    thresh0 = cm.max() * 0.55 if cm.max() > 0 else 1.0
+    for r in range(4):
+        for c in range(4):
+            color = "white" if cm[r, c] > thresh0 else "#0f172a"
+            axes[0].text(c, r, f"{cm[r, c]:,}", ha="center", va="center", color=color, fontsize=10, fontweight="bold")
+
+    # Panel 2: Row-Normalized Recall (%)
+    im1 = axes[1].imshow(cm_norm, cmap="Greens", vmin=0.0, vmax=100.0)
+    fig.colorbar(im1, ax=axes[1], fraction=0.046, pad=0.04, label="%")
+    axes[1].set_title("Row-Normalized Recall (%)")
+    for r in range(4):
+        for c in range(4):
+            color = "white" if cm_norm[r, c] > 55.0 else "#0f172a"
+            axes[1].text(c, r, f"{cm_norm[r, c]:.1f}%", ha="center", va="center", color=color, fontsize=10, fontweight="bold")
+
+    for ax in axes:
+        ax.set_xticks(np.arange(4))
+        ax.set_yticks(np.arange(4))
+        ax.set_xticklabels(ZONE_LABELS, fontsize=8.5)
+        ax.set_yticklabels(ZONE_LABELS, fontsize=8.5)
+        ax.set_xlabel("Predicted Zone")
+        ax.set_ylabel("Actual Zone")
+
+    fig.suptitle(
+        f"Unseen Test Set Altitude-Regime Confusion Matrix (Accuracy: {overall_acc:.2f}%, N={int(cm.sum()):,})",
+        fontsize=12.5,
+        y=0.99,
+    )
+    fig.tight_layout()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path)
+    if show:
+        plt.show()
+    plt.close(fig)
+    return cm
+
+
 def plot_phase_and_parity(
     model: TrajectoryNet,
     split: TrajectorySplit,
@@ -218,3 +503,98 @@ def plot_phase_and_parity(
     if show:
         plt.show()
     plt.close(fig)
+
+
+ZONE_LABELS = [
+    "Floor\n(<0.8 m)",
+    "Normal Gravity\n(0.8-5 m)",
+    "Anti-Gravity Lift\n(5-15 m)",
+    "Ceiling Pull\n(>=15 m)",
+]
+
+
+def classify_altitude_zones(y: np.ndarray, config: AntiGravityConfig) -> np.ndarray:
+    """Map continuous vertical positions y (m) to discrete acceleration zone indices (0..3)."""
+    bins = np.array(
+        [config.floor_altitude, config.lift_altitude, config.ceiling_altitude],
+        dtype=np.float64,
+    )
+    return np.digitize(y, bins, right=False)
+
+
+def compute_zone_confusion_matrix(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    config: AntiGravityConfig,
+) -> np.ndarray:
+    """Compute a 4x4 confusion matrix (rows=actual zone, cols=predicted zone)."""
+    true_cls = classify_altitude_zones(y_true, config)
+    pred_cls = classify_altitude_zones(y_pred, config)
+    flat_idx = true_cls * 4 + pred_cls
+    return np.bincount(flat_idx, minlength=16).reshape(4, 4)
+
+
+def plot_zone_confusion_matrix(
+    model: TrajectoryNet,
+    split: TrajectorySplit,
+    config: AntiGravityConfig,
+    device: torch.device,
+    output_path: Path,
+    show: bool = False,
+) -> np.ndarray:
+    """Evaluate predicted vs. actual altitude-zone confusion matrix on the unseen test set."""
+    model.eval()
+    with torch.no_grad():
+        x_test = torch.from_numpy(split.test_x).to(device)
+        y_pred_scaled = model(x_test)
+        y_pred = split.y_scaler.inverse_transform_tensor(y_pred_scaled).cpu().numpy()
+        y_true = split.y_scaler.inverse_transform_tensor(
+            torch.from_numpy(split.test_y).to(device)
+        ).cpu().numpy()
+
+    cm = compute_zone_confusion_matrix(y_true[:, 0], y_pred[:, 0], config)
+    row_sums = np.maximum(cm.sum(axis=1, keepdims=True), 1)
+    cm_norm = (cm / row_sums) * 100.0
+    overall_acc = (np.trace(cm) / max(int(cm.sum()), 1)) * 100.0
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5.2), dpi=150)
+
+    # Panel 1: Raw Counts
+    im0 = axes[0].imshow(cm, cmap="Blues")
+    fig.colorbar(im0, ax=axes[0], fraction=0.046, pad=0.04)
+    axes[0].set_title("Altitude Zone Confusion Matrix (Counts)")
+    thresh0 = cm.max() * 0.55 if cm.max() > 0 else 1.0
+    for r in range(4):
+        for c in range(4):
+            color = "white" if cm[r, c] > thresh0 else "#0f172a"
+            axes[0].text(c, r, f"{cm[r, c]:,}", ha="center", va="center", color=color, fontsize=10, fontweight="bold")
+
+    # Panel 2: Row-Normalized Recall (%)
+    im1 = axes[1].imshow(cm_norm, cmap="Greens", vmin=0.0, vmax=100.0)
+    fig.colorbar(im1, ax=axes[1], fraction=0.046, pad=0.04, label="%")
+    axes[1].set_title("Row-Normalized Recall (%)")
+    for r in range(4):
+        for c in range(4):
+            color = "white" if cm_norm[r, c] > 55.0 else "#0f172a"
+            axes[1].text(c, r, f"{cm_norm[r, c]:.1f}%", ha="center", va="center", color=color, fontsize=10, fontweight="bold")
+
+    for ax in axes:
+        ax.set_xticks(np.arange(4))
+        ax.set_yticks(np.arange(4))
+        ax.set_xticklabels(ZONE_LABELS, fontsize=8.5)
+        ax.set_yticklabels(ZONE_LABELS, fontsize=8.5)
+        ax.set_xlabel("Predicted Zone")
+        ax.set_ylabel("Actual Zone")
+
+    fig.suptitle(
+        f"Unseen Test Set Altitude-Regime Confusion Matrix (Accuracy: {overall_acc:.2f}%, N={int(cm.sum()):,})",
+        fontsize=12.5,
+        y=0.99,
+    )
+    fig.tight_layout()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path)
+    if show:
+        plt.show()
+    plt.close(fig)
+    return cm
